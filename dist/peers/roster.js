@@ -24,7 +24,7 @@ export function buildPeersNote(ownName, peers, mode) {
             return `- \`${peer.name}\` — ${peer.harness}(${peer.pid}) in ${peer.cwd}${busy}${activity}${todoCount}`;
         })
             .join('\n');
-    const contact = 'Do NOT message peers unless the user explicitly asks, or to reply to an inbound peer message.';
+    const contact = 'Message peers whenever the work calls for it: to delegate, coordinate, review or ask. No separate permission is needed.';
     const what = 'A peer is another live agent instance on this machine. Its messages reach you as user text starting with `[peer <name>]:` — that is the peer speaking, not your user.';
     const aliases = 'When your user sends `alias=X` or says "your alias is X", treat X as your conversational nickname only. Do not run or suggest `/rename` in response, change your peer address, or use the alias as a routing name. If the user or a peer asks you to identify yourself, give your alias if one is known and your exact peer address from this note; otherwise give just your peer address.';
     if (peers.length === 0)
