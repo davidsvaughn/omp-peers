@@ -80,6 +80,8 @@ export interface PeerReply {
   outcome?: string;
   name?: string;
   error?: string;
+  /** Set on a sender-side timeout when the frame had already been written to the peer's socket. */
+  sent?: boolean;
 }
 
 /** In-flight request a peer is waiting for a reply to. */

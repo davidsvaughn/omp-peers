@@ -7,7 +7,7 @@
  * both. Frames are newline-delimited JSON (`PeerFrame`); every frame gets a
  * one-line `PeerReply`.
  *
- * Inbound policy lives here: hop cap (4 — a chain of agent-to-agent relays
+ * Inbound policy lives here: hop cap (MAX_HOPS — a chain of agent-to-agent relays
  * past a human prompt is refused, never relayed) and 400ms per-sender burst
  * coalescing (N frames in one window cost one wake, not N).
  */
@@ -15,11 +15,23 @@ import { createHash } from 'node:crypto';
 import { createConnection, createServer } from 'node:net';
 import { rm } from 'node:fs/promises';
 import { peersDir } from '../store/paths.js';
-/** Max agent-to-agent relays from the last human prompt before refusal. */
-export const MAX_HOPS = 4;
+/**
+ * Max agent-to-agent relays from the last human prompt before refusal. The cap exists only to stop a runaway loop of
+ * agents waking each other with no person involved; an orchestrator relaying between several agents legitimately
+ * runs deep chains, so the default is high. `OMP_PEERS_MAX_HOPS` overrides it (a positive integer).
+ */
+export const DEFAULT_MAX_HOPS = 32;
+export function maxHopsFrom(value) {
+    const n = Number(value);
+    return value !== undefined && value.trim() !== '' && Number.isInteger(n) && n > 0 ? n : DEFAULT_MAX_HOPS;
+}
+export const MAX_HOPS = maxHopsFrom(process.env.OMP_PEERS_MAX_HOPS);
 /** Burst window: frames from one sender inside it become a single wake. */
 export const COALESCE_MS = 400;
-/** Socket round-trip timeout for outbound sends. */
+/**
+ * How long an outbound send waits for the receiver's delivery receipt. The receiver answers only after it has handed
+ * the message to its session, which can take longer than this while that session is busy; the message still arrives.
+ */
 export const PEER_REQUEST_TIMEOUT_MS = 8_000;
 /** Idle server-side sockets are destroyed after this long without a frame. */
 export const SOCKET_IDLE_MS = 30_000;
@@ -256,6 +268,8 @@ export function startPeerServer(opts) {
 export function requestPeer(address, frame, timeoutMs = PEER_REQUEST_TIMEOUT_MS) {
     return new Promise((resolve) => {
         let settled = false;
+        // True once the frame is on the wire: from then on a missing receipt means "not confirmed", not "not sent".
+        let sent = false;
         let timer;
         const socket = createConnection(address);
         // Same split-multibyte hazard as the server side: replies can carry
@@ -275,14 +289,16 @@ export function requestPeer(address, frame, timeoutMs = PEER_REQUEST_TIMEOUT_MS)
             }
             resolve(value);
         };
-        timer = setTimeout(() => finish({ ok: false, error: 'timeout' }), timeoutMs);
+        timer = setTimeout(() => finish({ ok: false, error: 'timeout', ...(sent ? { sent: true } : {}) }), timeoutMs);
         timer.unref?.();
         socket.on('error', (err) => {
             finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
         });
         socket.on('connect', () => {
             try {
-                socket.write(`${JSON.stringify(frame)}\n`);
+                socket.write(`${JSON.stringify(frame)}\n`, () => {
+                    sent = true;
+                });
             }
             catch (err) {
                 finish({ ok: false, error: err instanceof Error ? err.message : String(err) });

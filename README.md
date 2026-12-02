@@ -126,7 +126,8 @@ Agents reply with `peer_send` too — every delivered message carries the exact 
 ## Safety
 
 - **Explicit names only.** There is no broadcast/address-all; you message exactly the peer you name.
-- **Relay cap.** Agent-to-agent relays carry a hop counter; chains more than 4 hops from a human prompt are refused with an explanation.
+- **Relay cap.** Agent-to-agent relays carry a hop counter; chains more than 32 hops from a human prompt are refused with an explanation. The cap only exists to stop a runaway loop of agents waking each other. Set `OMP_PEERS_MAX_HOPS` to change it.
+- **Receipts.** A send waits 8 s for the receiver's delivery receipt. A busy receiver can take longer; the sender then reports `Sent to <peer>; no receipt yet` rather than a failure, because the message is already on the peer's socket and normally still arrives. Only a send that never reached the socket is reported as failed.
 - **Coalescing.** Bursts from one sender within 400 ms are delivered as a single message — one wake, not N.
 - **Wake budget.** 20 real wakes per peer per rolling hour; excess queues as follow-ups — delivered without waking the session or starting a turn.
 - **Typing protection.** A message arriving while the peer is typing never wipes their composer draft: idle delivery holds (sender sees `Held`, `/peers` shows `held N`) and injects on submit, latest after 2 min; mid-turn steers still land immediately. Verify: A types without submitting, B sends (receipt `Held`), A submits (message injects, draft intact).

@@ -49,6 +49,8 @@ const {
   sendToPeer,
   outboundHop,
   MAX_HOPS,
+  DEFAULT_MAX_HOPS,
+  maxHopsFrom,
   validatePeerName,
   resolvePeerName,
   defaultPeerName,
@@ -270,9 +272,9 @@ describe('outbound frame → inbound path', () => {
     const pong = await requestPeer(addrB, { t: 'ping', from: 'alpha' });
     assert.equal(pong?.ok, true);
     assert.equal(pong?.name, 'beta');
-    const refused = await requestPeer(addrB, { t: 'msg', from: 'alpha', body: 'far', hop: 99 });
+    const refused = await requestPeer(addrB, { t: 'msg', from: 'alpha', body: 'far', hop: MAX_HOPS + 1 });
     assert.equal(refused?.ok, false);
-    assert.match(refused?.error ?? '', /limit is 4/);
+    assert.match(refused?.error ?? '', new RegExp(`limit is ${MAX_HOPS}`));
   });
 
   it('coalesces a burst from one sender into a single wake', async () => {
@@ -380,12 +382,47 @@ describe('outbound frame → inbound path', () => {
     };
     const receipt = await sendToPeer('ghost', 'hi', {
       ownName: 'alpha',
-      hop: 5,
+      hop: MAX_HOPS + 1,
       listPeers: async () => [record],
     });
     // The refusal text proves no round-trip happened: a real attempt against
     // this dead socket would report a connect failure instead.
-    assert.match(receipt, /Refused: this message is 5 hops from a human prompt and the limit is 4/);
+    assert.match(receipt, new RegExp(`Refused: this message is ${MAX_HOPS + 1} hops from a human prompt and the limit is ${MAX_HOPS}`));
+  });
+
+  it('reports a late receipt as sent-but-unconfirmed, not as a failure', async () => {
+    // A receiver whose session is busy answers only after delivery; the sender must not call that a failed send.
+    const addr = peerSocketAddress(STATE, 47551);
+    let delivered = 0;
+    const slow = startPeerServer({
+      address: addr,
+      ownName: () => 'slow',
+      coalesceMs: 0,
+      onMessage: async () => {
+        await new Promise((r) => setTimeout(r, 400));
+        delivered += 1;
+        return 'injected';
+      },
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    try {
+      const late = await requestPeer(addr, { t: 'msg', from: 'alpha', body: 'hi', hop: 0 }, 100);
+      assert.deepEqual(late, { ok: false, error: 'timeout', sent: true });
+      await new Promise((r) => setTimeout(r, 600));
+      assert.equal(delivered, 1, 'the message was still delivered after the sender stopped waiting');
+    } finally {
+      slow.stop();
+    }
+    // Nothing is listening here: the frame never left, so this stays a failure.
+    const dead = await requestPeer(peerSocketAddress(STATE, 47552), { t: 'msg', from: 'alpha', body: 'hi', hop: 0 }, 100);
+    assert.notEqual(dead?.sent, true);
+  });
+
+  it('reads the hop cap from OMP_PEERS_MAX_HOPS, with a high default', () => {
+    assert.equal(maxHopsFrom(undefined), DEFAULT_MAX_HOPS);
+    assert.ok(DEFAULT_MAX_HOPS >= 32);
+    assert.equal(maxHopsFrom('100'), 100);
+    for (const bad of ['', '0', '-3', '2.5', 'many']) assert.equal(maxHopsFrom(bad), DEFAULT_MAX_HOPS);
   });
 
   it('maps a dropped receipt to failure text, not Delivered', async () => {
@@ -856,7 +893,7 @@ describe('conversation-aware hop accounting', () => {
   });
 
   it('advances one hop per relay and refuses past the cap', async () => {
-    const names = ['A', 'B', 'C', 'D', 'E', 'F'];
+    const names = Array.from({ length: MAX_HOPS + 2 }, (_, i) => `N${i}`);
     const states = new Map(
       names.map((name) => [name, { lastInboundPeer: undefined, lastInboundHop: 0 }])
     );
@@ -868,17 +905,18 @@ describe('conversation-aware hop accounting', () => {
       states.get(names[i + 1]).lastInboundPeer = names[i];
       states.get(names[i + 1]).lastInboundHop = hop;
     }
-    assert.deepEqual(hops, [0, 1, 2, 3, 4]);
-    // F received hop 4; relaying on to a NEW peer is hop 5 → refused. A reply
-    // back down the chain stays at the depth it arrived and is still legal.
-    assert.equal(outboundHop(states.get('F'), 'G', false), 5);
-    assert.equal(outboundHop(states.get('F'), 'E', true), 4);
+    assert.deepEqual(hops, Array.from({ length: MAX_HOPS + 1 }, (_, i) => i));
+    // The last node received hop MAX_HOPS; relaying on to a NEW peer is one more → refused. A reply back down the
+    // chain stays at the depth it arrived and is still legal.
+    const last = states.get(names.at(-1));
+    assert.equal(outboundHop(last, 'G', false), MAX_HOPS + 1);
+    assert.equal(outboundHop(last, names.at(-2), true), MAX_HOPS);
     const receipt = await sendToPeer('G', 'too far', {
-      ownName: 'F',
-      hop: 5,
+      ownName: names.at(-1),
+      hop: MAX_HOPS + 1,
       listPeers: async () => [],
     });
-    assert.match(receipt, /Refused: this message is 5 hops from a human prompt and the limit is 4/);
+    assert.match(receipt, new RegExp(`Refused: this message is ${MAX_HOPS + 1} hops from a human prompt and the limit is ${MAX_HOPS}`));
   });
 
   it('resets the chain on a human prompt', () => {

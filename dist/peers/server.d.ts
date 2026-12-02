@@ -7,16 +7,25 @@
  * both. Frames are newline-delimited JSON (`PeerFrame`); every frame gets a
  * one-line `PeerReply`.
  *
- * Inbound policy lives here: hop cap (4 — a chain of agent-to-agent relays
+ * Inbound policy lives here: hop cap (MAX_HOPS — a chain of agent-to-agent relays
  * past a human prompt is refused, never relayed) and 400ms per-sender burst
  * coalescing (N frames in one window cost one wake, not N).
  */
 import type { PeerFrame, PeerReply } from '../types.js';
-/** Max agent-to-agent relays from the last human prompt before refusal. */
-export declare const MAX_HOPS = 4;
+/**
+ * Max agent-to-agent relays from the last human prompt before refusal. The cap exists only to stop a runaway loop of
+ * agents waking each other with no person involved; an orchestrator relaying between several agents legitimately
+ * runs deep chains, so the default is high. `OMP_PEERS_MAX_HOPS` overrides it (a positive integer).
+ */
+export declare const DEFAULT_MAX_HOPS = 32;
+export declare function maxHopsFrom(value: string | undefined): number;
+export declare const MAX_HOPS: number;
 /** Burst window: frames from one sender inside it become a single wake. */
 export declare const COALESCE_MS = 400;
-/** Socket round-trip timeout for outbound sends. */
+/**
+ * How long an outbound send waits for the receiver's delivery receipt. The receiver answers only after it has handed
+ * the message to its session, which can take longer than this while that session is busy; the message still arrives.
+ */
 export declare const PEER_REQUEST_TIMEOUT_MS = 8000;
 /** Idle server-side sockets are destroyed after this long without a frame. */
 export declare const SOCKET_IDLE_MS = 30000;

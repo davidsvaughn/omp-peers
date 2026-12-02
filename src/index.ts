@@ -46,6 +46,8 @@ export {
 // Transport.
 export {
   MAX_HOPS,
+  DEFAULT_MAX_HOPS,
+  maxHopsFrom,
   COALESCE_MS,
   PEER_REQUEST_TIMEOUT_MS,
   SOCKET_IDLE_MS,
