@@ -37,6 +37,8 @@ export interface InboundMessage {
     from: string;
     body: string;
     replyTo?: string;
+    /** `replyTo` is a request id the sender waits on (see {@link PeerFrame}). */
+    request?: boolean;
     hop: number;
 }
 export interface PeerServerOptions {

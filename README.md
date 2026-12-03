@@ -8,26 +8,27 @@
 peer_send to="backend" ...  injects a real prompt into that instance's agent
 ```
 
-**What an agent actually sees, every prompt** — the injected `<peers>` roster note (solo prompts keep the agent's address and alias guidance but omit peer rows):
+**What an agent actually sees, every prompt** — the `<peers>` identity note, appended to the system prompt:
 
 ```text
 <peers>
 You are `main-peer`. Message peers whenever the work calls for it: to delegate, coordinate, review or ask. No separate permission is needed.
-A peer is another live agent instance on this machine. Its messages reach you as user text starting with `[peer <name>]:` — that is the peer speaking, not your user.
-`peer_send` to="<name>" delivers a real prompt there; reply arrives here as a peer message. `peer_status` and `peer_request` are available agent tools.
+A peer is another live agent instance on this machine. Its messages reach you as user text starting with `[peer <name>]` — that is the peer speaking, not your user. A `(request <id>)` header means the peer is waiting: answer with `peer_send` replyTo="<id>".
+`peer_send` to="<name>" delivers a real prompt there; reply arrives here as a peer message.
+`peer_status` with no `to` lists the live peers; with `to` it shows one peer's activity and todos. `peer_request` sends and waits for the answer.
 Names are session names (`/rename <name>`); valid 1-24 [a-zA-Z0-9_.-], else `<dir>-<pid>`. Auto-titles never qualify — `/rename` to claim an address.
-When your user sends `alias=X` or says "your alias is X", treat X as your conversational nickname only. Do not run or suggest `/rename` in response, change your peer address, or use the alias as a routing name. If the user or a peer asks you to identify yourself, give your alias if one is known and your exact peer address from this note; otherwise give just your peer address.
-
-- `test-peer` — omp(34532) in C:\work\any (idle)
+When your user sends `alias=X` or says "your alias is X", treat X as your conversational nickname only. Do not run or suggest `/rename` in response, change your peer address, or use the alias as a routing name. If the user or a peer asks you to identify yourself, give your alias if one is known and your exact peer address; otherwise give just your peer address.
 </peers>
 ```
+
+When other peers are live, a `<peers-live>` list of them is also added to the last user message on the host's `context` event. That list changes every few seconds, so it stays out of the system prompt and its prompt cache. omp 19.4.2 ignores `context` replacements for the main agent request, so on that version the list doesn't arrive there; `peer_status` with no `to` gives the same list.
 
 ## What it does
 
 - **Install = opt-in.** Every omp/pi instance with the plugin loaded announces itself to a machine-global state dir and shows up in everyone's `/peers`. No join/leave commands, no channels.
 - **Peer name = session name.** Rename a session with the host's builtin `/rename <name>`; the peer address follows within seconds — even while everything is running, and across restarts. First-wins collision handling: if two instances take the same name, the older keeps it and the younger is addressable as `<name>-<pid>`.
 - **Alias ≠ peer address.** Send `alias=Sol` in chat, or say “your alias is Sol.” `/peers` shows the shorthand. It does not register a routing name or store separate session metadata. On request, the agent identifies itself with the nickname, if known, and its exact peer address.
-- **The agent always knows itself.** Every prompt carries a `<peers>` roster note — own peer name, every live peer (name · pid · cwd · busy/idle), and the addressing guide. Ask an agent "who are your peers?" and it can answer and act.
+- **The agent always knows itself.** Every prompt's system prompt carries the `<peers>` identity note — own peer name, alias rule and the addressing guide — and `peer_status` lists every live peer (name · pid · cwd · busy/idle). Ask an agent "who are your peers?" and it can answer and act.
 
 Typical split — run one instance per role and let them coordinate:
 
@@ -112,10 +113,11 @@ Then restart omp. Verify with `/peers` — you should see yourself listed.
 |---|---|
 | `/peers` | List live instances: name · harness(pid) · cwd · model · busy/idle · activity · todo count · beat age. `held N` in the header while batches wait on your composer. Interactive picker in the TUI when available. Always renders a fresh beat. |
 | `/rename <name>` | The host's builtin session rename. The peer name follows automatically. Valid peer addresses: 1–24 chars of `a-z A-Z 0-9 _ . -`; anything else (spaces, auto-generated titles) keeps the default `<dir>-<pid>` name. |
-| `peer_send` (agent tool) | `to` (peer name, from `/peers`), `message`, optional `replyTo`. Injects a real prompt into the peer: steers mid-turn, wakes when idle, holds while the peer is typing. Fire-and-forget — replies arrive as peer messages (`Held at <name> (typing)` while held). |
-| `peer_status` (agent tool) | `to` (peer name). Returns busy/idle, current activity, the peer's **native** todo list as a phase-grouped checklist (`[ ]` pending, `[~]` in progress, `[x]` completed, `[!]` blocked with its blocker, `[-]` abandoned), and last beat age. Use before pestering an agent. |
-| `peer_request` (agent tool) | `to`, `message`, `timeout_ms` (default 30000, clamped 5–120 s), optional `replyTo`. Sends a message and waits for a matching `peer_send` reply from the target. Returns `Reply from <to>: ...` or a timeout with a `peer_status` hint. |
-| `<peers>` context note | Injected into every prompt: your own name, the no-contact-unless-asked rule, what a peer message looks like (`[peer <name>]:` — the peer, not your user), the available tools, and every live peer. Solo prompts compact to own-name only. |
+| `peer_send` (agent tool) | `to` (peer name, from `/peers`), `message`, optional `replyTo` (the id from a `(request <id>)` header). Injects a real prompt into the peer: steers mid-turn, wakes when idle, holds while the peer is typing. Fire-and-forget — replies arrive as peer messages (`Held at <name> (typing)` while held). |
+| `peer_status` (agent tool) | Optional `to` (peer name). Without it: every live peer with harness, pid, cwd, busy/idle, activity and todo count. With it: busy/idle, current activity, the peer's **native** todo list as a phase-grouped checklist (`[ ]` pending, `[~]` in progress, `[x]` completed, `[!]` blocked with its blocker, `[-]` abandoned), and last beat age. Use before pestering an agent. |
+| `peer_request` (agent tool) | `to`, `message`, `timeout_ms` (default 30000, clamped 5–120 s), optional `replyTo`. Sends a message marked as a request; the target sees `(request <id>)` and the exact `peer_send … replyTo="<id>"` line to answer with. Returns `Reply from <to>: ...` or a timeout with a `peer_status` hint. |
+| `<peers>` identity note | Appended to the system prompt on every prompt (`before_agent_start`): your own name, when to message peers, what a peer message and a request look like, the tools, naming and the alias rule. Changes only on `/rename`, so the prompt cache holds. |
+| `<peers-live>` context note | When other peers are live: their rows, added to the last user message on the `context` event (not honoured for the main request on omp 19.4.2). |
 
 Agents reply with `peer_send` too — every delivered message carries the exact reply line, so no tool discovery is needed on the far end.
 

@@ -18,7 +18,7 @@ export { MAX_HOPS, DEFAULT_MAX_HOPS, maxHopsFrom, COALESCE_MS, PEER_REQUEST_TIME
 export { deliverInboundPeerMessage, formatPeerText, isWakeOverBudget, recordPeerWake, MAX_WAKES_PER_PEER_PER_HOUR, WAKE_WINDOW_MS, HOLD_TIMEOUT_MS, MAX_HELD_BATCHES, HOLD_POLL_MS, } from './peers/inbound.js';
 export { sendToPeer, outboundHop } from './peers/outbound.js';
 // Roster.
-export { buildPeersNote, appendNoteToMessages, } from './peers/roster.js';
+export { buildIdentityNote, buildRosterNote, formatPeerRow, withIdentityNote, IDENTITY_TAG, appendNoteToMessages, } from './peers/roster.js';
 // Host seam.
 export { probeHost, listLocalAgentIds, claimBridgedPeer, readTitleSource, readNativeTodos, MAX_PEER_TODOS, MAX_PEER_TODO_TEXT_CHARS, releaseBridgedPeer, peerActivityFor, } from './peers/host.js';
 // Commands (pure text formatters for tests/consumers).

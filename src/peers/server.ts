@@ -53,6 +53,8 @@ export interface InboundMessage {
   from: string;
   body: string;
   replyTo?: string;
+  /** `replyTo` is a request id the sender waits on (see {@link PeerFrame}). */
+  request?: boolean;
   hop: number;
 }
 
@@ -89,7 +91,7 @@ function reply(socket: Socket, payload: PeerReply): void {
  */
 export function startPeerServer(opts: PeerServerOptions): PeerServerHandle {
   const coalesceMs = opts.coalesceMs ?? COALESCE_MS;
-  const pending = new Map<string, { bodies: string[]; replyTo?: string; hop: number; first: Socket }>();
+  const pending = new Map<string, { bodies: string[]; replyTo?: string; request?: boolean; hop: number; first: Socket }>();
   const sockets = new Set<Socket>();
   let stopped = false;
   let server: Server | undefined;
@@ -114,6 +116,7 @@ export function startPeerServer(opts: PeerServerOptions): PeerServerHandle {
         from,
         body,
         ...(batch.replyTo !== undefined ? { replyTo: batch.replyTo } : {}),
+        ...(batch.request === true ? { request: true } : {}),
         hop: batch.hop,
       });
       reply(first, { ok: true, outcome });
@@ -159,19 +162,18 @@ export function startPeerServer(opts: PeerServerOptions): PeerServerHandle {
       reply(socket, { ok: false, error: 'bad frame' });
       return;
     }
+    const replyTo = typeof frame.replyTo === 'string' && frame.replyTo !== '' ? frame.replyTo : undefined;
+    const correlation = replyTo !== undefined ? { replyTo, ...(frame.request === true ? { request: true } : {}) } : {};
     const known = pending.get(frame.from);
     if (known) {
       known.bodies.push(frame.body);
       known.hop = Math.max(known.hop, hop);
+      // A request coalesced behind a plain message must keep its id, or its sender waits for nothing.
+      if (known.replyTo === undefined) Object.assign(known, correlation);
       reply(socket, { ok: true, outcome: 'coalesced' });
       return;
     }
-    pending.set(frame.from, {
-      bodies: [frame.body],
-      ...(typeof frame.replyTo === 'string' && frame.replyTo !== '' ? { replyTo: frame.replyTo } : {}),
-      hop,
-      first: socket,
-    });
+    pending.set(frame.from, { bodies: [frame.body], ...correlation, hop, first: socket });
     void deliverBatch(frame.from, socket);
   }
 

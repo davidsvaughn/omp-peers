@@ -30,6 +30,8 @@ export interface InboundCarrier {
     from: string;
     body: string;
     replyTo?: string;
+    /** `replyTo` is a request id the sender waits on, not an answer to one of ours. */
+    request?: boolean;
 }
 export interface CurrentHost {
     pi: ExtensionHostLike;
@@ -52,9 +54,13 @@ export interface InboundDeps {
     wakes?: Map<string, number[]>;
     now?: () => number;
 }
-/** Every injection carries the `[peer <name>]` prefix plus a peer-not-user line. */
+/**
+ * Every injection carries the `[peer <name>]` prefix plus a peer-not-user line. A request names its id and how to
+ * answer it, so the answer reaches the sender's waiting `peer_request`. Any other id is shown as a reply.
+ */
 export declare function formatPeerText(from: string, body: string, opts?: {
     replyTo?: string;
+    request?: boolean;
 }): string;
 /** True when `from` already consumed its hourly wake budget (prunes first). */
 export declare function isWakeOverBudget(wakes: Map<string, number[]>, from: string, now: number, max?: number): boolean;

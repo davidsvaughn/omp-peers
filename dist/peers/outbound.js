@@ -50,6 +50,7 @@ export async function sendToPeer(to, message, deps) {
             from: deps.ownName,
             body,
             ...(deps.replyTo !== undefined && deps.replyTo !== '' ? { replyTo: deps.replyTo } : {}),
+            ...(deps.request === true && deps.replyTo !== undefined && deps.replyTo !== '' ? { request: true } : {}),
             hop,
         });
         if (reply === undefined) {

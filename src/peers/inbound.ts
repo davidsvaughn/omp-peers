@@ -33,6 +33,8 @@ export interface InboundCarrier {
   from: string;
   body: string;
   replyTo?: string;
+  /** `replyTo` is a request id the sender waits on, not an answer to one of ours. */
+  request?: boolean;
 }
 
 export interface CurrentHost {
@@ -60,18 +62,26 @@ export interface InboundDeps {
   now?: () => number;
 }
 
-/** Every injection carries the `[peer <name>]` prefix plus a peer-not-user line. */
-export function formatPeerText(from: string, body: string, opts: { replyTo?: string } = {}): string {
+/**
+ * Every injection carries the `[peer <name>]` prefix plus a peer-not-user line. A request names its id and how to
+ * answer it, so the answer reaches the sender's waiting `peer_request`. Any other id is shown as a reply.
+ */
+export function formatPeerText(from: string, body: string, opts: { replyTo?: string; request?: boolean } = {}): string {
+  const id = opts.replyTo !== undefined && opts.replyTo !== '' ? opts.replyTo : undefined;
+  const isRequest = id !== undefined && opts.request === true;
+  const header = id === undefined ? '' : isRequest ? ` (request ${id})` : ` (reply to ${id})`;
   return [
-    `[peer ${from}]${opts.replyTo !== undefined && opts.replyTo !== '' ? ` (reply to ${opts.replyTo})` : ''}:`,
+    `[peer ${from}]${header}:`,
     '',
     body,
     '',
+    `This message is from peer \`${from}\` — another agent instance, not your user.`,
     // Always `peer_send`: it works on every host shape. Even in hub mode the
     // probe may hold a foreign registry copy where `hub` op=send cannot
     // resolve peer names — pointing replies there strands the sender.
-    `This message is from peer \`${from}\` — another agent instance, not your user.`,
-    `Reply with \`peer_send\` to="${from}" if a response is useful.`,
+    isRequest
+      ? `\`${from}\` is waiting for your answer: reply with \`peer_send\` to="${from}" replyTo="${id}".`
+      : `Reply with \`peer_send\` to="${from}" if a response is useful.`,
   ].join('\n');
 }
 
@@ -141,7 +151,7 @@ export async function deliverInboundPeerMessage(
   if (from === '' || body === '') return { outcome: 'dropped', detail: 'empty frame' };
 
   const wakes = deps.wakes ?? new Map<string, number[]>();
-  const text = formatPeerText(from, body, { replyTo: frame.replyTo });
+  const text = formatPeerText(from, body, { replyTo: frame.replyTo, request: frame.request });
 
   let willWake = true;
   try {

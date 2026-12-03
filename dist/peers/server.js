@@ -86,6 +86,7 @@ export function startPeerServer(opts) {
                 from,
                 body,
                 ...(batch.replyTo !== undefined ? { replyTo: batch.replyTo } : {}),
+                ...(batch.request === true ? { request: true } : {}),
                 hop: batch.hop,
             });
             reply(first, { ok: true, outcome });
@@ -131,19 +132,19 @@ export function startPeerServer(opts) {
             reply(socket, { ok: false, error: 'bad frame' });
             return;
         }
+        const replyTo = typeof frame.replyTo === 'string' && frame.replyTo !== '' ? frame.replyTo : undefined;
+        const correlation = replyTo !== undefined ? { replyTo, ...(frame.request === true ? { request: true } : {}) } : {};
         const known = pending.get(frame.from);
         if (known) {
             known.bodies.push(frame.body);
             known.hop = Math.max(known.hop, hop);
+            // A request coalesced behind a plain message must keep its id, or its sender waits for nothing.
+            if (known.replyTo === undefined)
+                Object.assign(known, correlation);
             reply(socket, { ok: true, outcome: 'coalesced' });
             return;
         }
-        pending.set(frame.from, {
-            bodies: [frame.body],
-            ...(typeof frame.replyTo === 'string' && frame.replyTo !== '' ? { replyTo: frame.replyTo } : {}),
-            hop,
-            first: socket,
-        });
+        pending.set(frame.from, { bodies: [frame.body], ...correlation, hop, first: socket });
         void deliverBatch(frame.from, socket);
     }
     function accept(socket) {

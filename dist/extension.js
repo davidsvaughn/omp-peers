@@ -25,7 +25,7 @@ import { defaultPeerName, isValidPeerName, peerNameFromSession, resolvePeerName 
 import { deliverInboundPeerMessage, HOLD_POLL_MS, MAX_HELD_BATCHES } from './peers/inbound.js';
 import { outboundHop, sendToPeer } from './peers/outbound.js';
 import { HEARTBEAT_MS, listLivePeers, removePeerRecord, startPresenceBeat, writePeerBeat, } from './peers/presence.js';
-import { appendNoteToMessages, buildPeersNote } from './peers/roster.js';
+import { appendNoteToMessages, buildIdentityNote, buildRosterNote, withIdentityNote } from './peers/roster.js';
 import { peerSocketAddress, requestPeer, startPeerServer } from './peers/server.js';
 import { ensureStateDirs, projectStateDir } from './store/paths.js';
 import { registerPeerSendTool, registerPeerStatusTool, registerPeerRequestTool } from './tools.js';
@@ -482,6 +482,38 @@ async function stopNode(st) {
         // Final unlink is best-effort.
     }
 }
+/**
+ * Hot-rename: recompute the peer name from the LIVE session name before a note is built. The async re-beat may not
+ * have landed yet, and the first prompt after /rename must not show a stale name. Auto-titles never claim the peer
+ * name, even valid-looking ones: the host rewrites them, which would flap the address mid-life.
+ */
+function refreshPeerName(pi, st, ctx) {
+    let sessionName;
+    try {
+        sessionName = pi.getSessionName?.() ?? ctx?.sessionManager?.getSessionName?.();
+    }
+    catch {
+        sessionName = undefined;
+    }
+    if (sessionName === undefined || !isValidPeerName(sessionName) || readTitleSource(ctx?.sessionManager) === 'auto')
+        return;
+    let localIds = [];
+    if (BRIDGE !== undefined) {
+        try {
+            localIds = listLocalAgentIds(BRIDGE.registry);
+        }
+        catch {
+            localIds = [];
+        }
+    }
+    st.name = resolvePeerName({
+        candidate: sessionName,
+        pid: st.pid,
+        startedAt: st.startedAt,
+        peers: st.peers.filter((p) => p.pid !== st.pid),
+        localIds,
+    });
+}
 export default function peersExtension(pi) {
     registerPeersCommand(pi, async () => {
         const st = liveNode();
@@ -502,6 +534,15 @@ export default function peersExtension(pi) {
     // bind a foreign registry copy on compiled hosts, making native `hub` refs
     // best-effort only — `peer_send` (socket → far-end `sendUserMessage`) is the
     // guaranteed reply path in ALL modes.
+    // Sends and status read the registry fresh, not the roster cached by the 15 s beat: a peer that started seconds ago
+    // (a reply to its request, above all) must be addressable. Our own record is filtered by pid so a stale own name
+    // (post-/rename) can't route a send back to ourselves.
+    const livePeers = async () => {
+        const st = liveNode();
+        if (st === undefined)
+            return [];
+        return (await listLivePeers(st.stateDir, st.pid)).filter((p) => p.pid !== st.pid);
+    };
     registerPeerSendTool(pi, {
         send: (to, message, replyTo) => {
             const st = liveNode();
@@ -509,9 +550,7 @@ export default function peersExtension(pi) {
                 ownName: st?.name ?? '',
                 ...(st !== undefined ? { state: st } : {}),
                 isReply: replyTo !== undefined,
-                // st.peers includes our own record — filter by pid so a stale own
-                // name (post-/rename) can't route a send back to ourselves.
-                listPeers: async () => (st?.peers ?? []).filter((p) => p.pid !== st?.pid),
+                listPeers: livePeers,
                 ...(replyTo !== undefined ? { replyTo } : {}),
                 reap: (record) => {
                     if (st !== undefined)
@@ -520,26 +559,14 @@ export default function peersExtension(pi) {
             });
         },
     });
-    registerPeerStatusTool(pi, {
-        listPeers: async () => {
-            const st = liveNode();
-            if (st === undefined)
-                return [];
-            return listLivePeers(st.stateDir, st.pid).then((ps) => ps.filter((p) => p.pid !== st.pid));
-        },
-    });
+    registerPeerStatusTool(pi, { listPeers: livePeers });
     registerPeerRequestTool(pi, {
         ownName: () => liveNode()?.name ?? '',
         getHop: (to) => {
             const st = liveNode();
             return st === undefined ? 0 : outboundHop(st, to, false);
         },
-        listPeers: async () => {
-            const st = liveNode();
-            if (st === undefined)
-                return [];
-            return (st.peers ?? []).filter((p) => p.pid !== st.pid);
-        },
+        listPeers: livePeers,
         send: (to, message, outDeps) => {
             const st = liveNode();
             return sendToPeer(to, message, {
@@ -584,15 +611,23 @@ export default function peersExtension(pi) {
     // forever. Peer injections are identified by the `[peer <name>]` prefix
     // formatPeerText stamps on every delivery; a human prompt that happens to
     // start with `[peer ` won't reset — conservative direction, acceptable.
-    pi.on('before_agent_start', (event) => {
-        const prompt = event?.prompt;
-        if (typeof prompt === 'string' && prompt.startsWith('[peer '))
-            return;
-        const live = liveNode();
-        if (live !== undefined) {
-            live.lastInboundPeer = undefined;
-            live.lastInboundHop = 0;
+    //
+    // It also appends the identity note to the system prompt, for user and peer prompts alike: the agent always
+    // knows its own address and the alias rule. A revive's result is discarded, so it gets nothing.
+    pi.on('before_agent_start', (event, ctx) => {
+        const payload = event;
+        const prompt = payload?.prompt;
+        if (payload?.reason === 'revive')
+            return undefined;
+        const st = ensureNode(pi, ctx);
+        if (st === undefined)
+            return undefined;
+        if (!(typeof prompt === 'string' && prompt.startsWith('[peer '))) {
+            st.lastInboundPeer = undefined;
+            st.lastInboundHop = 0;
         }
+        refreshPeerName(pi, st, ctx);
+        return { systemPrompt: withIdentityNote(payload?.systemPrompt, buildIdentityNote(st.name, rosterMode())) };
     });
     // Activity is never synchronous on ctx, so it is captured from the agent's
     // own tool events: a started tool names what the peer is doing right now,
@@ -632,47 +667,15 @@ export default function peersExtension(pi) {
             return;
         void tick(st).catch((err) => logOf(st, `peers: tick failed: ${err instanceof Error ? err.message : String(err)}`));
     });
+    // The live rows ride on the provider-bound clone of the last user message. omp 19.4.2 ignores this replacement for
+    // the main agent request (it still applies it to side requests), so peer_status is the reliable source.
     pi.on('context', (event, ctx) => {
         const st = ensureNode(pi, ctx);
         if (st === undefined)
             return undefined;
-        // Hot-rename: recompute the name from the LIVE session name before
-        // building the note — the async re-beat may not have landed yet, and
-        // the first prompt after /rename must not show a stale name.
-        const cwd = typeof ctx?.cwd === 'string' && ctx.cwd !== '' ? ctx.cwd : process.cwd();
-        let sessionName;
-        try {
-            sessionName = pi.getSessionName?.() ?? ctx?.sessionManager?.getSessionName?.();
-        }
-        catch {
-            sessionName = undefined;
-        }
-        // Auto-titles never claim the peer name, even valid-looking ones: the
-        // host rewrites them, which would flap the address mid-life.
-        if (sessionName !== undefined && isValidPeerName(sessionName) && readTitleSource(ctx?.sessionManager) !== 'auto') {
-            const others = st.peers.filter((p) => p.pid !== st.pid);
-            let localIds = [];
-            if (BRIDGE !== undefined) {
-                try {
-                    localIds = listLocalAgentIds(BRIDGE.registry);
-                }
-                catch {
-                    localIds = [];
-                }
-            }
-            st.name = resolvePeerName({
-                candidate: sessionName,
-                pid: st.pid,
-                startedAt: st.startedAt,
-                peers: others,
-                localIds,
-            });
-        }
-        // Always inject: the agent learns its OWN peer name here, even solo.
-        const others = st.peers.filter((p) => p.pid !== st.pid);
-        const note = buildPeersNote(st.name, others, rosterMode());
+        const note = buildRosterNote(st.peers.filter((p) => p.pid !== st.pid));
         const payload = event;
-        if (payload === undefined || !Array.isArray(payload.messages))
+        if (note === undefined || payload === undefined || !Array.isArray(payload.messages))
             return undefined;
         return { messages: appendNoteToMessages(payload.messages, note) };
     });

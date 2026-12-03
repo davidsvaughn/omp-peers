@@ -81,7 +81,11 @@ export { sendToPeer, outboundHop, type HopState, type OutboundDeps } from './pee
 
 // Roster.
 export {
-  buildPeersNote,
+  buildIdentityNote,
+  buildRosterNote,
+  formatPeerRow,
+  withIdentityNote,
+  IDENTITY_TAG,
   appendNoteToMessages,
   type RosterMode,
   type RosterMessage,

@@ -11,6 +11,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { formatBeatAge } from './peers/presence.js';
+import { buildRosterNote } from './peers/roster.js';
 export function registerPeerSendTool(pi, deps) {
     pi.registerTool({
         name: 'peer_send',
@@ -21,7 +22,7 @@ export function registerPeerSendTool(pi, deps) {
             properties: {
                 to: { type: 'string', description: 'Peer name, as listed by `/peers`' },
                 message: { type: 'string', description: 'Message body' },
-                replyTo: { type: 'string', description: 'Message id being answered' },
+                replyTo: { type: 'string', description: 'Answering a `(request <id>)`? Pass that id here so the waiting peer_request receives your reply.' },
             },
             required: ['to', 'message'],
             additionalProperties: false,
@@ -86,24 +87,26 @@ export function registerPeerStatusTool(pi, deps) {
     pi.registerTool({
         name: 'peer_status',
         label: 'Peer Status',
-        description: "Check what another live peer is doing: busy/idle, current activity, its native todo list (grouped by phase, newest state), and last heartbeat age. `to` is the peer name from `/peers`.",
+        description: "Without `to`: list every live peer (name, harness, cwd, busy/idle, activity, todo count). With `to`: what that peer is doing — busy/idle, current activity, its native todo list (grouped by phase, newest state), and last heartbeat age.",
         parameters: {
             type: 'object',
             properties: {
-                to: { type: 'string', description: 'Peer name, as listed by `/peers`' },
+                to: { type: 'string', description: 'Peer name; omit to list all live peers' },
             },
-            required: ['to'],
             additionalProperties: false,
         },
         execute: async (_toolCallId, params) => {
             try {
                 const to = typeof params['to'] === 'string' ? params['to'] : '';
-                if (to === '')
-                    return { content: [{ type: 'text', text: 'Peer name (`to`) is required.' }] };
                 const peers = await deps.listPeers();
+                if (to === '') {
+                    const roster = buildRosterNote(peers);
+                    return { content: [{ type: 'text', text: roster ?? 'No other peers are live right now.' }] };
+                }
                 const peer = peers.find((p) => p.name === to);
                 if (peer === undefined) {
-                    return { content: [{ type: 'text', text: `No live peer named "${to}". Use /peers to see who is live.` }] };
+                    const known = peers.map((p) => p.name).join(', ') || 'none';
+                    return { content: [{ type: 'text', text: `No live peer named "${to}". Live peers: ${known}` }] };
                 }
                 const now = deps.now?.() ?? Date.now();
                 const lines = [
@@ -182,6 +185,7 @@ export function registerPeerRequestTool(pi, deps) {
                     isReply: false,
                     listPeers: deps.listPeers,
                     replyTo,
+                    request: true,
                 });
                 const queueable = receipt.startsWith('Delivered to') ||
                     receipt.startsWith('Held at') ||

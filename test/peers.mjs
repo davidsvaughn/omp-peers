@@ -40,7 +40,9 @@ const {
   removePeerRecord,
   peerNameFromSession,
   readTitleSource,
-  buildPeersNote,
+  buildIdentityNote,
+  buildRosterNote,
+  withIdentityNote,
   appendNoteToMessages,
   deliverInboundPeerMessage,
   formatPeerText,
@@ -108,12 +110,14 @@ describe('presence beat → roster lists both peers', () => {
     const live = await listLivePeers(STATE, 47111, { isAlive: ALIVE });
     assert.equal(live.length, 2);
     assert.deepEqual(live.map((p) => p.name), ['alpha', 'beta']);
-    const note = buildPeersNote('alpha', live, 'tools');
-    assert.match(note, /`alpha`/);
-    assert.match(note, /`beta`/);
-    assert.match(note, /peer_send/);
-    const hubNote = buildPeersNote('alpha', live, 'hub');
-    assert.match(hubNote, /`hub`/);
+    const rows = buildRosterNote(live);
+    assert.match(rows, /`alpha`/);
+    assert.match(rows, /`beta`/);
+    const identity = buildIdentityNote('alpha', 'tools');
+    assert.match(identity, /You are `alpha`/);
+    assert.match(identity, /peer_send/);
+    assert.doesNotMatch(identity, /`hub`/);
+    assert.match(buildIdentityNote('alpha', 'hub'), /`hub`/);
   });
 
   it('reaps dead pids and expired beats on sight', async () => {
@@ -140,11 +144,22 @@ describe('presence beat → roster lists both peers', () => {
     assert.deepEqual(after.map((p) => p.name), ['alpha', 'beta']);
   });
 
-  it('compacts the roster note when no peers are live', () => {
-    const solo = buildPeersNote('alpha', [], 'tools');
-    assert.match(solo, /`alpha`/);
-    assert.match(solo, /No other peers are live/);
-    assert.doesNotMatch(solo, /peer_send/);
+  it('has no roster rows when no peers are live, but the identity note still names self and the alias rule', () => {
+    assert.equal(buildRosterNote([]), undefined);
+    const identity = buildIdentityNote('alpha', 'tools');
+    assert.match(identity, /`alpha`/);
+    assert.match(identity, /alias=X/);
+  });
+
+  it('appends the identity note as the last system prompt block, replacing an earlier copy', () => {
+    const first = withIdentityNote(['base', 'skills'], buildIdentityNote('alpha', 'tools'));
+    assert.deepEqual(first.slice(0, 2), ['base', 'skills']);
+    assert.match(first[2], /You are `alpha`/);
+    // A base that already carries our note (from an earlier turn's override) must not accumulate copies.
+    const second = withIdentityNote(first, buildIdentityNote('renamed', 'tools'));
+    assert.equal(second.length, 3);
+    assert.match(second[2], /You are `renamed`/);
+    assert.deepEqual(withIdentityNote('base', 'NOTE'), ['base', 'NOTE']);
   });
 
   it('formats the /peers text columns', () => {
@@ -258,6 +273,27 @@ describe('outbound frame → inbound path', () => {
     assert.equal(seen[0].from, 'alpha');
     assert.equal(seen[0].body, 'hello from alpha');
     assert.equal(seen[0].hop, 0);
+  });
+
+  it('carries a peer_request id and its request flag to the receiver, even when coalesced', async () => {
+    const recordB = {
+      v: 1, pid: 47333, name: 'beta', cwd: '/w/b', project: 'b', harness: 'pi',
+      sessionId: '', model: '', socket: addrB, startedAt: 1, beatAt: Date.now(), busy: false,
+    };
+    await sendToPeer('beta', 'are you there?', {
+      ownName: 'asker', hop: 0, listPeers: async () => [recordB], replyTo: 'req-1', request: true,
+    });
+    const asked = seen.at(-1);
+    assert.equal(asked.replyTo, 'req-1');
+    assert.equal(asked.request, true);
+    // A request that lands behind a plain message from the same sender keeps its id.
+    await Promise.all([
+      requestPeer(addrB, { t: 'msg', from: 'mixed', body: 'fyi', hop: 0 }),
+      requestPeer(addrB, { t: 'msg', from: 'mixed', body: 'question', replyTo: 'req-2', request: true, hop: 0 }),
+    ]);
+    const batch = seen.at(-1);
+    assert.equal(batch.replyTo, 'req-2');
+    assert.equal(batch.request, true);
   });
 
   it('refuses unknown peers, broadcasts, and self-sends without throwing', async () => {
@@ -630,6 +666,16 @@ describe('inbound delivery against a fake host', () => {
     assert.match(formatPeerText('a', 'b'), /from peer `a`.*not your user/);
     assert.match(formatPeerText('a', 'b'), /Reply with `peer_send` to="a"/);
     assert.doesNotMatch(formatPeerText('a', 'b'), /`hub`/);
+  });
+
+  it('tells the receiver of a request which id to answer with', () => {
+    const request = formatPeerText('a', 'b', { replyTo: 'r1', request: true });
+    assert.match(request, /^\[peer a\] \(request r1\):/);
+    assert.match(request, /peer_send` to="a" replyTo="r1"/);
+    // Without the flag (an older sender, or a reply that arrived after the request gave up) it reads as a reply.
+    const reply = formatPeerText('a', 'b', { replyTo: 'r1' });
+    assert.match(reply, /^\[peer a\] \(reply to r1\):/);
+    assert.doesNotMatch(reply, /replyTo="r1"/);
   });
 
   it('holds delivery while the idle peer is typing, without touching the host', async () => {
@@ -1084,19 +1130,20 @@ describe('activity, todos, and request/reply tools', () => {
     assert.match(line, /1 todo/);
   });
 
-  it('shows activity, todo count, and tool hints in buildPeersNote', () => {
+  it('shows activity and todo count in roster rows, and the tool hints in the identity note', () => {
     const t = Date.now();
     const peer = {
       v: 1, pid: 47666, name: 'todo-peer', cwd: '/w/td', project: 'td', harness: 'pi',
       sessionId: '', model: '', socket: '', startedAt: 1, beatAt: t, busy: false,
       activity: 'fixing login', todos: [{ text: 'write tests' }],
     };
-    const note = buildPeersNote('alpha', [peer], 'tools');
-    assert.match(note, /fixing login/);
-    assert.match(note, /1 todo/);
-    assert.match(note, /peer_status/);
-    assert.doesNotMatch(note, /peer_todo/);
-    assert.match(note, /peer_request/);
+    const rows = buildRosterNote([peer]);
+    assert.match(rows, /fixing login/);
+    assert.match(rows, /1 todo/);
+    const identity = buildIdentityNote('alpha', 'tools');
+    assert.match(identity, /peer_status/);
+    assert.doesNotMatch(identity, /peer_todo/);
+    assert.match(identity, /peer_request/);
   });
 
   it('peer_status renders native phases with a box per status', async () => {
@@ -1148,6 +1195,18 @@ describe('activity, todos, and request/reply tools', () => {
     assert.match(res.content[0].text, /No live peer named "missing"/);
   });
 
+  it('peer_status without `to` lists every live peer', async () => {
+    const tools = {};
+    const peer = {
+      v: 1, pid: 47666, name: 'todo-peer', cwd: '/w/td', project: 'td', harness: 'pi',
+      sessionId: '', model: '', socket: '', startedAt: 1, beatAt: Date.now(), busy: true,
+    };
+    registerPeerStatusTool({ registerTool: (def) => { tools[def.name] = def; } }, { listPeers: async () => [peer], now });
+    assert.match((await tools['peer_status'].execute('id-3', {})).content[0].text, /`todo-peer` — pi\(47666\).*\(working\)/);
+    registerPeerStatusTool({ registerTool: (def) => { tools[def.name] = def; } }, { listPeers: async () => [], now });
+    assert.match((await tools['peer_status'].execute('id-3', {})).content[0].text, /No other peers are live/);
+  });
+
   it('peer_request receives a matching reply', async () => {
     const pendingReplies = new Map();
     const tools = {};
@@ -1157,6 +1216,7 @@ describe('activity, todos, and request/reply tools', () => {
       getHop: (to) => 0,
       send: async (to, message, outDeps) => {
         capturedReplyTo = outDeps.replyTo;
+        assert.equal(outDeps.request, true, 'a peer_request is marked as a request');
         return 'Delivered to beta (injected). Its reply will arrive as a peer message.';
       },
       listPeers: async () => [],

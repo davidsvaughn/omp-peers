@@ -59,12 +59,17 @@ export interface PeerRecord {
     /** Optional published todo list. */
     todos?: PeerTodo[];
 }
-/** Frame exchanged over a peer socket, one JSON object per line. */
+/**
+ * Frame exchanged over a peer socket, one JSON object per line. `replyTo` correlates a `peer_request` with its
+ * answer: on a request frame (`request: true`) it is the id the sender waits on; without `request` it marks a reply.
+ * Senders older than the `request` flag send requests without it.
+ */
 export type PeerFrame = {
     t: 'msg';
     from: string;
     body: string;
     replyTo?: string;
+    request?: boolean;
     hop?: number;
 } | {
     t: 'ping';

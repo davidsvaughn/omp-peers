@@ -39,6 +39,8 @@ export interface OutboundDeps {
   /** Explicit hop override — wins over `state`. */
   hop?: number;
   replyTo?: string;
+  /** True for `peer_request`: `replyTo` is the id the sender waits on, not an answer to one. */
+  request?: boolean;
   listPeers: () => Promise<PeerRecord[]>;
   reap?: (record: PeerRecord) => Promise<void> | void;
 }
@@ -73,6 +75,7 @@ export async function sendToPeer(
       from: deps.ownName,
       body,
       ...(deps.replyTo !== undefined && deps.replyTo !== '' ? { replyTo: deps.replyTo } : {}),
+      ...(deps.request === true && deps.replyTo !== undefined && deps.replyTo !== '' ? { request: true } : {}),
       hop,
     });
     if (reply === undefined) {
