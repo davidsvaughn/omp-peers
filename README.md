@@ -117,7 +117,7 @@ Then restart omp. Verify with `/peers` — you should see yourself listed.
 | `peer_send` (agent tool) | `to` (peer name, from `/peers`), `message`, optional `replyTo` (the id from a `(request <id>)` header). Injects a real prompt into the peer: steers mid-turn, wakes when idle, holds while the peer is typing. Fire-and-forget — replies arrive as peer messages (`Held at <name> (typing)` while held). |
 | `peer_status` (agent tool) | Optional `to` (peer name). Without it: every live peer with harness, pid, cwd, busy/idle, activity and todo count. With it: busy/idle, current activity, the peer's **native** todo list as a phase-grouped checklist (`[ ]` pending, `[~]` in progress, `[x]` completed, `[!]` blocked with its blocker, `[-]` abandoned), and last beat age. Use before pestering an agent. |
 | `peer_request` (agent tool) | `to`, `message`, `timeout_ms` (default 30000, clamped 5–120 s), optional `replyTo`. Sends a message marked as a request; the target sees `(request <id>)` and the exact `peer_send … replyTo="<id>"` line to answer with. Returns `Reply from <to>: ...` or a timeout with a `peer_status` hint. |
-| `<peers>` identity note | Appended to the system prompt on every prompt (`before_agent_start`): your own name, when to message peers, what a peer message and a request look like, the tools, naming and the alias rule. Changes only on `/rename`, so the prompt cache holds. |
+| `<peers>` identity note | Appended to the system prompt on every prompt (`before_agent_start`): your own name, when to message peers, what a peer message and a request look like, the tools, naming, the alias rule and the [known issues](#known-issues) workaround. Changes only on `/rename`, so the prompt cache holds. |
 | `<peers-live>` context note | When other peers are live: their rows, added to the last user message on the `context` event (not honoured for the main request on omp 19.4.2). |
 
 Agents reply with `peer_send` too — every delivered message carries the exact reply line, so no tool discovery is needed on the far end.
@@ -135,6 +135,21 @@ Agents reply with `peer_send` too — every delivered message carries the exact 
 - **Wake budget.** 20 real wakes per peer per rolling hour; excess queues as follow-ups — delivered without waking the session or starting a turn.
 - **Typing protection.** A message arriving while the peer is typing never wipes their composer draft: idle delivery holds (sender sees `Held`, `/peers` shows `held N`) and injects on submit, latest after 2 min; mid-turn steers still land immediately. Verify: A types without submitting, B sends (receipt `Held`), A submits (message injects, draft intact).
 - **Per-session boundaries.** Messages are injected as attributed text into the peer's own session; no tools execute across processes.
+
+## Known issues
+
+Two defects are open. Until they are fixed, the identity note tells every agent the workaround below.
+
+1. **A message to a session with a running sub-agent lands in the sub-agent.** Confirmed in this code: inbound delivery calls `sendUserMessage` on the node's current `{pi, ctx}` (`src/peers/inbound.ts`); there is one node per process (`src/extension.ts`), and every `session_start`, `before_agent_start` and `context` event overwrites that current context through `ensureNode`. Inference, not yet confirmed in omp's source: omp runs sub-agents in the same process and fires those events for them through the same extension, so while a sub-agent is working the current context points at it and the message is injected into its conversation instead of the session that owns the peer name. The sub-agent may act on it, ignore it, or end without passing it on.
+2. **A live peer can vanish from `peer_status` for up to a minute.** Cause: `src/peers/presence.ts` reaps any record whose beat is older than `PEER_TTL_MS` (45 s), even when its pid is still alive. A peer whose beat stalls disappears from the list and returns at its next beat; its socket is left in place.
+
+**Recovering a lost message.** The session transcript is `~/.omp/agent/sessions/<project>/<session>.jsonl`; its sub-agent transcripts sit in the directory of the same name. Search those for the sender's prefix:
+
+```sh
+grep -l '\[peer <sender>\]' ~/.omp/agent/sessions/<project>/<session>/*.jsonl
+```
+
+**Workaround.** An agent that leads work with sub-agents keeps an inbox file and asks peers to also append anything it must act on there, each entry starting `## <time> <sender>:`. It watches the file with a supervised bash service running `tail -n0 -F <file>` with notify `^## `, so each new entry reaches the session itself whichever sub-agent is active. A peer missing from `peer_status` may still be alive: check its pid (`kill -0 <pid>`) before treating it as gone.
 
 ## How it works
 

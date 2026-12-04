@@ -47,6 +47,7 @@ export function buildIdentityNote(ownName: string, mode: RosterMode): string {
     'Names are session names (`/rename <name>`); valid 1-24 [a-zA-Z0-9_.-], else `<dir>-<pid>`. Auto-titles never qualify — `/rename` to claim an address.',
     'When your user sends `alias=X` or says "your alias is X", treat X as your conversational nickname only. Do not run or suggest `/rename` in response, change your peer address, or use the alias as a routing name. If the user or a peer asks you to identify yourself, give your alias if one is known and your exact peer address; otherwise give just your peer address.',
     'Aliases are not in the peer list. When your user names a peer by alias or role, find it yourself, without guessing and without asking your user: send the live peers a short question such as "Are you <alias>?" and carry on with the one that says yes. Briefly state what you need in the same message, so the right peer can start at once.',
+    'Known defects (until fixed): a message to a session with a sub-agent running is delivered into that sub-agent, not the session; and a live peer can drop out of `peer_status` for up to a minute (45 s beat TTL). So when you lead work with sub-agents, keep an inbox file, ask peers to also append there anything you must act on (each entry starting `## <time> <sender>:`), and watch it with a supervised bash service running `tail -n0 -F <file>` with notify `^## `. A peer missing from the list may still be alive: check its pid.',
     '</peers>',
   ].join('\n');
 }
