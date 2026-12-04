@@ -564,6 +564,30 @@ describe('inbound delivery against a fake host', () => {
     assert.equal(wakes.has('alpha'), false);
   });
 
+  it('acknowledges a busy host at once while its sendUserMessage is still pending', async () => {
+    const cur = fakeCtx('sess-beta', { idle: false });
+    cur.pi.sendUserMessage = () => new Promise(() => {});
+    const started = Date.now();
+    const res = await deliverInboundPeerMessage(
+      { from: 'alpha', body: 'hello' },
+      { getCurrent: () => ({ pi: cur.pi, ctx: cur.ctx }), acceptWaitMs: 20 }
+    );
+    assert.equal(res.outcome, 'injected');
+    assert.ok(Date.now() - started < 1000);
+  });
+
+  it('still reports a host that rejects the message at once', async () => {
+    const cur = fakeCtx('sess-beta');
+    cur.pi.sendUserMessage = async () => { throw new Error('session closed'); };
+    const res = await deliverInboundPeerMessage(
+      { from: 'alpha', body: 'hello' },
+      { getCurrent: () => ({ pi: cur.pi, ctx: cur.ctx }), acceptWaitMs: 1000 }
+    );
+    assert.equal(res.outcome, 'dropped');
+    assert.equal(res.detail, 'session closed');
+    assert.match(cur.noted[0].message, /could not be delivered/);
+  });
+
   it('drops empty frames and missing contexts without touching the host', async () => {
     const cur = fakeCtx('sess-beta');
     const deps = { getCurrent: () => ({ pi: cur.pi, ctx: cur.ctx }) };
@@ -1231,6 +1255,26 @@ describe('activity, todos, and request/reply tools', () => {
     entry.resolve('hi back');
     const res = await executePromise;
     assert.match(res.content[0].text, /Reply from beta: hi back/);
+  });
+
+  it('peer_request keeps waiting when the send is on the socket without a receipt', async () => {
+    const pendingReplies = new Map();
+    const tools = {};
+    let replyTo;
+    registerPeerRequestTool({ registerTool: (def) => { tools[def.name] = def; } }, {
+      ownName: () => 'alpha',
+      getHop: () => 0,
+      send: async (to, message, outDeps) => {
+        replyTo = outDeps.replyTo;
+        return 'Sent to beta: the message is on its socket and will be read when its session is free (no receipt yet; that is normal for a busy peer, not a failure). Do not resend. Its reply will arrive as a peer message.';
+      },
+      listPeers: async () => [],
+      getPendingReplies: () => pendingReplies,
+    });
+    const executePromise = tools['peer_request'].execute('id-6', { to: 'beta', message: 'hello', timeout_ms: 5000 });
+    await new Promise((r) => setTimeout(r, 50));
+    pendingReplies.get(replyTo).resolve('late but here');
+    assert.match((await executePromise).content[0].text, /Reply from beta: late but here/);
   });
 
   it('returns an undelivered request receipt without an unhandled rejection', async () => {

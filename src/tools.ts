@@ -218,10 +218,12 @@ export function registerPeerRequestTool(pi: ExtensionHostLike, deps: PeerRequest
           request: true,
         });
 
+        // "Sent to …" is on the receiver's socket without a receipt yet: it arrives, so its answer is still awaited.
         const queueable =
           receipt.startsWith('Delivered to') ||
           receipt.startsWith('Held at') ||
-          receipt.startsWith('Queued at');
+          receipt.startsWith('Queued at') ||
+          receipt.startsWith('Sent to');
 
         if (!queueable) {
           // Not a queueable delivery — e.g. unknown peer, refused, or it

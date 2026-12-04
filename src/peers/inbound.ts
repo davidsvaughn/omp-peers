@@ -24,6 +24,13 @@ export const MAX_WAKES_PER_PEER_PER_HOUR = 20;
 export const WAKE_WINDOW_MS = 3_600_000;
 /** A batch held while the peer types waits at most this long before delivering anyway. */
 export const HOLD_TIMEOUT_MS = 120_000;
+/**
+ * How long delivery waits for the host to settle `sendUserMessage` before acknowledging. A busy host settles it only
+ * when the session reaches the message (after the running tool or model call), often well past the sender's receipt
+ * wait; by then the message is already queued in the host, so a still-pending call counts as delivered. Rejections
+ * come back at once, so they are still reported to the sender.
+ */
+export const ACCEPT_WAIT_MS = 1_000;
 /** Upper bound on batches waiting for the peer's composer to clear. */
 export const MAX_HELD_BATCHES = 20;
 /** How often a process retries its held batches. */
@@ -60,6 +67,8 @@ export interface InboundDeps {
   /** In-memory per-peer wake timestamps; owned by the caller. */
   wakes?: Map<string, number[]>;
   now?: () => number;
+  /** Overrides ACCEPT_WAIT_MS (tests). */
+  acceptWaitMs?: number;
 }
 
 /**
@@ -185,13 +194,31 @@ export async function deliverInboundPeerMessage(
   if (draft !== '' && willWake && heldFor < HOLD_TIMEOUT_MS) {
     return { outcome: 'held', detail: 'peer is typing' };
   }
-  try {
-    await cur.pi.sendUserMessage(text);
-    if (willWake) recordPeerWake(wakes, from, now);
-    return { outcome: willWake ? 'woken' : 'injected' };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    warn(cur.ctx, `peers: message from ${from} could not be delivered (${message})`);
-    return { outcome: 'dropped', detail: message };
+  // A pending call means the host has queued the message: acknowledge it now, and only warn locally if it fails later.
+  let failure: string | undefined;
+  const settled = Promise.resolve()
+    .then(() => cur.pi.sendUserMessage!(text))
+    .then(
+      () => 'done' as const,
+      (err: unknown) => {
+        failure = err instanceof Error ? err.message : String(err);
+        return 'failed' as const;
+      }
+    );
+  const wait = Promise.withResolvers<'pending'>();
+  const timer = setTimeout(() => wait.resolve('pending'), deps.acceptWaitMs ?? ACCEPT_WAIT_MS);
+  timer.unref?.();
+  const state = await Promise.race([settled, wait.promise]);
+  clearTimeout(timer);
+  if (state === 'failed') {
+    warn(cur.ctx, `peers: message from ${from} could not be delivered (${failure})`);
+    return { outcome: 'dropped', detail: failure ?? 'unknown error' };
   }
+  if (state === 'pending') {
+    void settled.then((late) => {
+      if (late === 'failed') warn(cur.ctx, `peers: message from ${from} could not be delivered (${failure})`);
+    });
+  }
+  if (willWake) recordPeerWake(wakes, from, now);
+  return { outcome: willWake ? 'woken' : 'injected' };
 }

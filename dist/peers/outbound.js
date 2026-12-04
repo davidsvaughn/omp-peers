@@ -62,10 +62,10 @@ export async function sendToPeer(to, message, deps) {
             }
             return `No response from ${name} (socket closed).`;
         }
-        // The receiver answers only after handing the message to its session, which blocks while that session is busy.
-        // The frame is already there, so this is an unconfirmed delivery, not a failed one.
+        // The frame is on the receiver's socket; only its receipt is late (an older receiver acknowledges after its busy
+        // session takes the message). That is a delivery in progress, not a failure.
         if (!reply.ok && reply.error === 'timeout' && reply.sent === true)
-            return `Sent to ${name}; no receipt yet (it is busy). The message is on its socket and normally still arrives — do NOT resend. Check with \`peer_status\` if you need to confirm. Its reply will arrive as a peer message.`;
+            return `Sent to ${name}: the message is on its socket and will be read when its session is free (no receipt yet; that is normal for a busy peer, not a failure). Do not resend. Its reply will arrive as a peer message.`;
         if (!reply.ok)
             return `Delivery to ${name} failed: ${reply.error ?? 'unknown error'}`;
         if (reply.outcome === 'dropped')

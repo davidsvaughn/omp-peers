@@ -22,6 +22,13 @@ export declare const MAX_WAKES_PER_PEER_PER_HOUR = 20;
 export declare const WAKE_WINDOW_MS = 3600000;
 /** A batch held while the peer types waits at most this long before delivering anyway. */
 export declare const HOLD_TIMEOUT_MS = 120000;
+/**
+ * How long delivery waits for the host to settle `sendUserMessage` before acknowledging. A busy host settles it only
+ * when the session reaches the message (after the running tool or model call), often well past the sender's receipt
+ * wait; by then the message is already queued in the host, so a still-pending call counts as delivered. Rejections
+ * come back at once, so they are still reported to the sender.
+ */
+export declare const ACCEPT_WAIT_MS = 1000;
 /** Upper bound on batches waiting for the peer's composer to clear. */
 export declare const MAX_HELD_BATCHES = 20;
 /** How often a process retries its held batches. */
@@ -53,6 +60,8 @@ export interface InboundDeps {
     /** In-memory per-peer wake timestamps; owned by the caller. */
     wakes?: Map<string, number[]>;
     now?: () => number;
+    /** Overrides ACCEPT_WAIT_MS (tests). */
+    acceptWaitMs?: number;
 }
 /**
  * Every injection carries the `[peer <name>]` prefix plus a peer-not-user line. A request names its id and how to
