@@ -46,6 +46,7 @@ export function buildIdentityNote(ownName: string, mode: RosterMode): string {
     '`peer_status` with no `to` lists the live peers; with `to` it shows one peer\'s activity and todos. `peer_request` sends and waits for the answer.',
     'Names are session names (`/rename <name>`); valid 1-24 [a-zA-Z0-9_.-], else `<dir>-<pid>`. Auto-titles never qualify — `/rename` to claim an address.',
     'When your user sends `alias=X` or says "your alias is X", treat X as your conversational nickname only. Do not run or suggest `/rename` in response, change your peer address, or use the alias as a routing name. If the user or a peer asks you to identify yourself, give your alias if one is known and your exact peer address; otherwise give just your peer address.',
+    'Aliases are not in the peer list. When your user names a peer by alias or role, find it yourself, without guessing and without asking your user: send the live peers a short question such as "Are you <alias>?" and carry on with the one that says yes. Briefly state what you need in the same message, so the right peer can start at once.',
     '</peers>',
   ].join('\n');
 }

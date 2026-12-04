@@ -18,6 +18,7 @@ A peer is another live agent instance on this machine. Its messages reach you as
 `peer_status` with no `to` lists the live peers; with `to` it shows one peer's activity and todos. `peer_request` sends and waits for the answer.
 Names are session names (`/rename <name>`); valid 1-24 [a-zA-Z0-9_.-], else `<dir>-<pid>`. Auto-titles never qualify — `/rename` to claim an address.
 When your user sends `alias=X` or says "your alias is X", treat X as your conversational nickname only. Do not run or suggest `/rename` in response, change your peer address, or use the alias as a routing name. If the user or a peer asks you to identify yourself, give your alias if one is known and your exact peer address; otherwise give just your peer address.
+Aliases are not in the peer list. When your user names a peer by alias or role, find it yourself, without guessing and without asking your user: send the live peers a short question such as "Are you <alias>?" and carry on with the one that says yes. Briefly state what you need in the same message, so the right peer can start at once.
 </peers>
 ```
 
@@ -27,7 +28,7 @@ When other peers are live, a `<peers-live>` list of them is also added to the la
 
 - **Install = opt-in.** Every omp/pi instance with the plugin loaded announces itself to a machine-global state dir and shows up in everyone's `/peers`. No join/leave commands, no channels.
 - **Peer name = session name.** Rename a session with the host's builtin `/rename <name>`; the peer address follows within seconds — even while everything is running, and across restarts. First-wins collision handling: if two instances take the same name, the older keeps it and the younger is addressable as `<name>-<pid>`.
-- **Alias ≠ peer address.** Send `alias=Sol` in chat, or say “your alias is Sol.” `/peers` shows the shorthand. It does not register a routing name or store separate session metadata. On request, the agent identifies itself with the nickname, if known, and its exact peer address.
+- **Alias ≠ peer address.** Send `alias=Sol` in chat, or say “your alias is Sol.” `/peers` shows the shorthand. It does not register a routing name or store separate session metadata. On request, the agent identifies itself with the nickname, if known, and its exact peer address. Told to contact "Fab", an agent asks the live peers who they are instead of hesitating or asking you.
 - **The agent always knows itself.** Every prompt's system prompt carries the `<peers>` identity note — own peer name, alias rule and the addressing guide — and `peer_status` lists every live peer (name · pid · cwd · busy/idle). Ask an agent "who are your peers?" and it can answer and act.
 
 Typical split — run one instance per role and let them coordinate:
